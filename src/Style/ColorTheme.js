@@ -1,0 +1,15 @@
+export const ColorTheme = {
+  primary: '#55ff00ff',
+  primaryBorder: '#55ff0055',
+  secondary: '#6c757d7e',
+  tertiary: '#28a745',
+  warning: '#ffc107',
+  danger: '#dc3545',
+  info: '#17a2b8',
+  light: '#f8f9fa',
+  dark: '#343a40',
+  inactive: '#484849b6',
+  background: '#343a40',
+  nobackground: 'transparent',
+  inactiveBackground: '#484849b6',
+}
