@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 
 const GpsContext = createContext();
+
 // Função para calcular a distância entre duas coordenadas usando a fórmula de Haversine
 function calcularDistanciaHaversine(lat1, lon1, lat2, lon2) {
   const R = 6371; 
@@ -17,6 +18,7 @@ function calcularDistanciaHaversine(lat1, lon1, lat2, lon2) {
 }
 
 export function GpsProvider({ children }) {
+
   const [ativo, setAtivo] = useState(false);
   const [velocidade, setVelocidade] = useState(0);
   const [velMin, setVelMin] = useState(0);
@@ -27,28 +29,59 @@ export function GpsProvider({ children }) {
   const [localizacaoNome, setLocalizacaoNome] = useState("Searching...");
   const [erro, setErro] = useState(null);
 
+  // Referências de controle
+  const wakeLockRef = useRef(null);
   const watchIdRef = useRef(null);
   const ultimaCoordenadaRef = useRef(null);
   const cronometroIdRef = useRef(null);
 
+  // Funções de controle do Wake Lock (Prevenir que a tela apague)
+  const ativarBloqueioTela = async () => {
+    const suportaWakeLock = 'wakeLock' in navigator;
+    if (!suportaWakeLock) {
+      console.warn("API de Wake Lock não é suportada neste navegador.");
+      return;
+    }
+
+    if (wakeLockRef.current !== null) return;
+
+    try {
+      wakeLockRef.current = await navigator.wakeLock.request('screen');
+      console.log("Bloqueio de tela ativo: a tela continuará acesa.");
+    } catch (err) {
+      console.error(`Falha ao ativar Wake Lock: ${err.name} - ${err.message}`);
+    }
+  };
+
+  const desativarBloqueioTela = async () => {
+    if (wakeLockRef.current === null) return;
+
+    try {
+      await wakeLockRef.current.release();
+      wakeLockRef.current = null;
+      console.log("Bloqueio de tela liberado. Comportamento padrão restaurado.");
+    } catch (err) {
+      console.error(`Falha ao liberar Wake Lock: ${err.name} - ${err.message}`);
+    }
+  };
+
   const alternarRastreamento = () => {
     if (ativo) {
       setVelocidade(0);
-      // Pausa o cronômetro
       if (cronometroIdRef.current) {
         clearInterval(cronometroIdRef.current);
         cronometroIdRef.current = null;
       }
+      desativarBloqueioTela();
     } else {
-      // Inicia ou retoma a atividade
       setVelMin(0);
       setVelMax(0);
       setDistancia(0);
       setCoordenadas([]);
       setTempo(0);
       setLocalizacaoNome("Searching...");
+      ativarBloqueioTela();
       
-      // Inicia o cronômetro de 1 em 1 segundo
       cronometroIdRef.current = setInterval(() => {
         setTempo((prev) => prev + 1);
       }, 1000);
@@ -56,7 +89,7 @@ export function GpsProvider({ children }) {
     setAtivo((prev) => !prev);
   };
 
-  // Função para pegar o nome da rua de forma gratuita (Reverse Geocoding com OpenStreetMap)
+  // Reverse Geocoding com OpenStreetMap
   const buscarNomeLocalizacao = async (lat, lon) => {
     try {
       const response = await fetch(
@@ -64,63 +97,68 @@ export function GpsProvider({ children }) {
       );
       const data = await response.json();
       if (data && data.address) {
-        // Tenta pegar a rua/avenida ou o bairro, se não encontrar mostra a cidade
-        const nomeLocal = data.address.road || data.address.suburb || data.address.city;
+        const nomeLocal = data.address.road || data.address.suburb || data.address.city || "São Gonçalo";
         setLocalizacaoNome(nomeLocal.toUpperCase());
       }
     } catch (e) {
-      console.error("error, address not found: ", e);
+      console.error("Erro ao buscar endereço: ", e);
     }
   };
 
+  // Ciclo de vida do Monitoramento GPS
   useEffect(() => {
     if (!ativo) {
       if (watchIdRef.current !== null) {
         navigator.geolocation.clearWatch(watchIdRef.current);
         watchIdRef.current = null;
       }
+      desativarBloqueioTela();
       return;
     }
 
     if (!navigator.geolocation) {
-      setErro("GPS not supported.");
+      setErro("GPS não é suportado neste dispositivo.");
       setAtivo(false);
       return;
     }
 
     setErro(null);
+    ativarBloqueioTela();
 
     watchIdRef.current = navigator.geolocation.watchPosition(
       (position) => {
-        const { latitude, longitude, speed } = position.coords;
-        const velocidadeKmH = speed && speed > 0.5 ? Math.round(speed * 3.6) : 0;
+        const { latitude, longitude, speed: gpsSpeed } = position.coords;
         
-        setVelocidade(velocidadeKmH);
+        // Conversão de m/s para km/h (e garante que velocidades ínfimas sejam zero para evitar oscilação parado)
+        const velocidadeCalculada = gpsSpeed && gpsSpeed > 0.5 ? Math.round(gpsSpeed * 3.6) : 0;
+        
+        setVelocidade(velocidadeCalculada);
 
-        if (velocidadeKmH > 0) {
-          setVelMax((prevMax) => (velocidadeKmH > prevMax ? velocidadeKmH : prevMax));
-          setVelMin((prevMin) => (prevMin === 0 || velocidadeKmH < prevMin ? velocidadeKmH : prevMin));
+        if (velocidadeCalculada > 0) {
+          setVelMax((prevMax) => (velocidadeCalculada > prevMax ? velocidadeCalculada : prevMax));
+          setVelMin((prevMin) => (prevMin === 0 || velocidadeCalculada < prevMin ? velocidadeCalculada : prevMin));
         }
 
         if (ultimaCoordenadaRef.current) {
-          const latAnterior = ultimaCoordenadaRef.current.latitude;
-          const lonAnterior = ultimaCoordenadaRef.current.longitude;
-          const distTrecho = calcularDistanciaHaversine(latAnterior, lonAnterior, latitude, longitude);
+          const prevLat = ultimaCoordenadaRef.current.latitude;
+          const prevLon = ultimaCoordenadaRef.current.longitude;
+          const distanciaSegmento = calcularDistanciaHaversine(prevLat, prevLon, latitude, longitude);
 
-          if (distTrecho > 0.002) {
-            setDistancia((prevDist) => prevDist + distTrecho);
+          // Filtro de ruído: acumula apenas se mover mais de 2 metros
+          if (distanciaSegmento > 0.002) {
+            setDistancia((prevDist) => prevDist + distanciaSegmento);
           }
         } else {
-          // Busca o nome do local logo na primeira coordenada obtida
           buscarNomeLocalizacao(latitude, longitude);
         }
 
         ultimaCoordenadaRef.current = { latitude, longitude };
         setCoordenadas((prevCoords) => [...prevCoords, [latitude, longitude]]);
       },
-      (error) => {
-        setErro(`GPS error: ${error.message}`);
+      (err) => {
+        setErro(`Erro no GPS: ${err.message}`);
         setAtivo(false);
+        desativarBloqueioTela();
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
     );
@@ -128,7 +166,22 @@ export function GpsProvider({ children }) {
     return () => {};
   }, [ativo]);
 
-  // Limpeza de segurança se desmotar o App
+  // Monitora a visibilidade da aba para reativar o Wake Lock se o usuário minimizar e voltar ao app
+  useEffect(() => {
+    const gerenciarMudancaVisibilidade = async () => {
+      const appVisivel = document.visibilityState === 'visible';
+      if (appVisivel && ativo) {
+        await ativarBloqueioTela();
+      }
+    };
+
+    document.addEventListener('visibilitychange', gerenciarMudancaVisibilidade);
+    return () => {
+      document.removeEventListener('visibilitychange', gerenciarMudancaVisibilidade);
+    };
+  }, [ativo]);
+
+  // Limpeza de segurança ao desmontar o componente
   useEffect(() => {
     return () => {
       if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
