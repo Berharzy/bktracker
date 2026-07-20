@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 
 const GpsContext = createContext();
 
@@ -36,7 +36,7 @@ export function GpsProvider({ children }) {
   const cronometroIdRef = useRef(null);
 
   // Funções de controle do Wake Lock (Prevenir que a tela apague)
-  const ativarBloqueioTela = async () => {
+  const ativarBloqueioTela = useCallback(async () => {
     const suportaWakeLock = 'wakeLock' in navigator;
     if (!suportaWakeLock) {
       console.warn("API de Wake Lock não é suportada neste navegador.");
@@ -51,9 +51,9 @@ export function GpsProvider({ children }) {
     } catch (err) {
       console.error(`Falha ao ativar Wake Lock: ${err.name} - ${err.message}`);
     }
-  };
+  }, []);
 
-  const desativarBloqueioTela = async () => {
+  const desativarBloqueioTela = useCallback(async () => {
     if (wakeLockRef.current === null) return;
 
     try {
@@ -63,7 +63,7 @@ export function GpsProvider({ children }) {
     } catch (err) {
       console.error(`Falha ao liberar Wake Lock: ${err.name} - ${err.message}`);
     }
-  };
+  }, []);
 
   const alternarRastreamento = () => {
     if (ativo) {
@@ -179,13 +179,14 @@ export function GpsProvider({ children }) {
     return () => {
       document.removeEventListener('visibilitychange', gerenciarMudancaVisibilidade);
     };
-  }, [ativo]);
+  }, [ativo, ativarBloqueioTela]);
 
   // Limpeza de segurança ao desmontar o componente
   useEffect(() => {
     return () => {
       if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
       if (cronometroIdRef.current) clearInterval(cronometroIdRef.current);
+      if (wakeLockRef.current) wakeLockRef.current.release();
     };
   }, []);
 
